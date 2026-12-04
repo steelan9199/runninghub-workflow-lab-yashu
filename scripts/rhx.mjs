@@ -5,6 +5,8 @@
  *   node scripts/rhx.mjs smoke                                   # 全链路自检（无成本：上传→LoadImage→SaveImage→下载）
  *   node scripts/rhx.mjs learn <workflowId> [--tag 文生图]        # 把站上工作流 dump 进 corpus/
  *   node scripts/rhx.mjs index [--grep SaveImage]                # 看语料库
+ *   node scripts/rhx.mjs models --grep lora [--pages 1] [--limit 10]
+ *                                                                # 只读查平台模型库：真文件名从详情页取
  *   node scripts/rhx.mjs run --workflow my.json --out <dir> \
  *        [--set 6.text="a cat"] [--image 3.image=<本地png>] \
  *        [--shell <workflowId>] [--name out] [--timeout 600] [--dry-run] [--no-download]
@@ -43,7 +45,7 @@ const all = (n) => argv.reduce((a, v, i) => (v === `--${n}` && argv[i + 1] ? [..
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const die = (c, m) => { console.error(`[rhx] ${m}`); process.exit(c); };
 
-if (!KEY && cmd) die(3, 'RUNNINGHUB_API_KEY 未设置（新开的终端才读得到用户环境变量）');
+if (!KEY && cmd && cmd !== 'models') die(3, 'RUNNINGHUB_API_KEY 未设置（新开的终端才读得到用户环境变量）');
 
 /* ---------- 传输：本机出网走 MITM 代理，TLS 常被中途 RST，底层重试 ---------- */
 async function net(fn, label, tries = 5) {
@@ -103,7 +105,7 @@ function extractUrls(obj) {
 }
 
 const extOf = (u) => {
-  const m = u.split('?')[0].match(/\.(png|jpe?g|webp|mp4|webm|gif|zip)$/i);
+  const m = u.split('?')[0].match(/\.(png|jpe?g|webp|mp4|webm|gif|zip|flac|mp3|wav|m4a|ogg|aac)$/i);
   return m ? m[1].toLowerCase().replace('jpeg', 'jpg') : 'png';
 };
 
@@ -345,10 +347,97 @@ async function smoke() {
   console.log(`[rhx] ✓ smoke 通过：壳 ID 可用、上传可用、直投可用、产物可下载 → ${f}（${(size / 1024).toFixed(1)} KB）`);
 }
 
+/* ---------- models：只读查平台模型库（纯 HTTP GET，不登录、不耗额度） ----------
+ * 搜索页是服务端渲染，列表里有 id / 显示名 / 类型 / 版本；
+ * 真实文件名（models/loras/xxx.safetensors）只在详情页 /model/public/<id> 的「文件名称」里。
+ * 页面结构一变，解析会得到 0 条 → 直接报错退出，不会静默输出空表。
+ */
+const ENT = (s) => String(s)
+  .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+  .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ');
+
+async function getHtml(url, label, tries = 3) {
+  let last;
+  for (let i = 0; i < tries; i++) {
+    if (i) await sleep(3000);                   // 重试也算一次请求，同样隔 3 秒
+    try {
+      const resp = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; rhx-readonly)' } });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await resp.text();
+    } catch (e) {
+      last = e;
+      console.warn(`[rhx] ${label} 第 ${i + 1} 次失败：${e.cause?.code || e.message}`);
+    }
+  }
+  throw last;
+}
+
+function parseSearch(html) {
+  const starts = [...html.matchAll(/resource-item-wrap"\s+id="(\d+)"/g)];
+  return starts.map((m, i) => {
+    const seg = html.slice(m.index, i + 1 < starts.length ? starts[i + 1].index : html.length);
+    return {
+      id: m[1],
+      title: ENT(seg.match(/post-item-wrap"\s+title="([^"]*)"/)?.[1] || ''),
+      type: (seg.match(/resource-type"[^>]*>([^<]*)</)?.[1] || '').trim(),
+      version: (seg.match(/resource-version"[^>]*><span[^>]*>([^<]*)</)?.[1] || '').trim(),
+      author: ENT((seg.match(/<div class="name"[^>]*>([^<]*)</)?.[1] || '').trim()),
+      file: '',
+    };
+  });
+}
+
+function parseDetail(html) {
+  const word = html.match(/class="word"\s+title="([^"]+)"/)?.[1];
+  const file = word && /^(models\/|loras?\/)/i.test(word)
+    ? ENT(word)
+    : (html.match(/((?:models|loras?)\/[A-Za-z0-9_./\-]+\.(?:safetensors|ckpt|pt|pth|bin))/i)?.[1] || '');
+  const title = ENT((html.match(/<h1 class="model-title"[^>]*><span[^>]*>([^<]*)</)?.[1] || '').trim());
+  return { file, title };
+}
+
+async function models() {
+  const q = arg('grep') || arg('q');
+  if (!q) die(2, '用法：models --grep <关键词> [--pages 1] [--limit 10] [--no-files] [--json]');
+  const pages = Math.max(1, Math.min(5, Number(arg('pages', '1')) || 1));
+  const detailLimit = flag('no-files') ? 0 : Math.max(0, Number(arg('limit', '10')) || 0);
+  const GAP = 3000;                             // 平台限流：任意两次请求之间至少隔 3 秒，避免被封
+
+  const rows = [];
+  for (let p = 1; p <= pages; p++) {
+    if (p > 1) await sleep(GAP);
+    const url = `${ROOT}/search?q=${encodeURIComponent(q)}&type=model&page=${p}`;
+    const html = await getHtml(url, `搜索第 ${p} 页`);
+    const got = parseSearch(html);
+    if (!got.length) die(4, `第 ${p} 页解析 0 条：页面结构可能已变，人工开 ${url} 核对`);
+    rows.push(...got);
+    if (got.length < 30) break;                 // 不足一页 → 没有下一页
+  }
+
+  for (let i = 0; i < Math.min(detailLimit, rows.length); i++) {
+    await sleep(GAP);                           // 详情页也按 3 秒间隔，不并发、不抢请求
+    try {
+      const d = parseDetail(await getHtml(`${ROOT}/model/public/${rows[i].id}`, `详情 ${rows[i].id}`));
+      rows[i].file = d.file;
+      if (!rows[i].title) rows[i].title = d.title;   // 老卡片标题为空时用详情页标题补
+    } catch (e) {
+      console.warn(`[rhx] 详情 ${rows[i].id} 拉取失败：${e.cause?.code || e.message}`);
+    }
+  }
+
+  if (flag('json')) { console.log(JSON.stringify(rows, null, 1)); return; }
+  console.log(`[rhx] 搜索「${q}」→ ${rows.length} 条（type=model，${pages} 页内；详情取前 ${Math.min(detailLimit, rows.length)} 条）\n`);
+  rows.forEach((r, i) => {
+    console.log(`${r.id}  ${(r.type || '?').padEnd(10)} ${r.title || '(无标题)'}${r.version ? ` (${r.version})` : ''}${r.author ? `  @${r.author}` : ''}`);
+    if (i < detailLimit) console.log(`   文件：${r.file || '（详情页没解析到路径，人工核对）'}`);
+  });
+}
+
 /* ---------- 入口 ---------- */
 if (cmd === 'run') await run();
 else if (cmd === 'learn') await learn(argv[1] && !argv[1].startsWith('--') ? argv[1] : null);
 else if (cmd === 'index') showIndex();
+else if (cmd === 'models') await models();
 else if (cmd === 'smoke') await smoke();
 else {
   console.log(`RunningHub 工作流实验室
@@ -356,6 +445,8 @@ else {
   node scripts/rhx.mjs smoke                                 零成本全链路自检
   node scripts/rhx.mjs learn <workflowId> [--tag 名]          把站上工作流 dump 进 corpus/
   node scripts/rhx.mjs index [--grep 关键字]                  看语料库
+  node scripts/rhx.mjs models --grep <关键词>                 只读查平台模型库（搜索页 + 详情页真文件名）
+        [--pages 1] [--limit 10] [--no-files] [--json]        不登录、不耗额度；请求间隔 3 秒，--limit 0 = --no-files
   node scripts/rhx.mjs run --workflow <json> [--out dir]      本地 JSON 直投测试
         [--set 6.text="a cat"] [--image 3.image=<本地png>]
         [--shell <workflowId>] [--name out] [--timeout 600] [--dry-run] [--no-download] [--verbose]

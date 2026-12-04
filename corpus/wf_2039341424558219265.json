@@ -1,0 +1,172 @@
+{
+ "10": {
+  "class_type": "LongCatMultiSpeakerTTS",
+  "inputs": {
+   "pause_after_speaker": 0.5,
+   "seed": 2018642977,
+   "num_speakers": "2",
+   "num_speakers.speaker_1_ref_text": [
+    "16",
+    0
+   ],
+   "guidance_method": "apg",
+   "dtype": "bf16",
+   "model_path": "LongCat-AudioDiT-3.5B-bf16",
+   "steps": 20,
+   "keep_model_loaded": true,
+   "num_speakers.speaker_2_ref_text": [
+    "19",
+    0
+   ],
+   "num_speakers.speaker_2_audio": [
+    "22",
+    0
+   ],
+   "attention": "sdpa",
+   "text": "[speaker_1]:\nYou're such a \"workflow zombie,\" dragging your mouse around ComfyUI like a mindless robot just to hit that download button and call yourself an artist!\n\n[speaker_2]:\nHey, don't act like you haven't done the same thing; I bet half your videos are just random clips from Midjourney with some basic motion added in Runway.\n\n[speaker_1]:\nAt least I understand what a latent space is and why my diffusion model glitches, unlike you who treats AI like a magic vending machine that dispenses images for free!\n\n[speaker_2]:\nMagic? Sure, because your \"complex\" node graphs are just as confusing to me as they are to everyone else; maybe if you stopped copying presets, we'd both look smarter.\n\n[speaker_1]:\nFine, but don't come crying when your four K video renders take forever and crash your GPU while mine finishes in seconds thanks to proper optimization!\n\n[speaker_2]:\nDeal, just promise not to laugh when my next attempt looks like a melted blob of cheese instead of a masterpiece.",
+   "guidance_strength": 4,
+   "device": "auto",
+   "num_speakers.speaker_1_audio": [
+    "21",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "LongCat AudioDiT Multi-Speaker TTS"
+  }
+ },
+ "12": {
+  "class_type": "LoadAudio",
+  "inputs": {
+   "audio": "4387b8fda46dc2424d4ff8a90373d543ec7d9dee43827c1cdbad98ecc00e0e23.mp3",
+   "audioUI": ""
+  },
+  "_meta": {
+   "title": "加载音频"
+  }
+ },
+ "13": {
+  "class_type": "LoadAudio",
+  "inputs": {
+   "audio": "47acc062d042d928abacd80a7dde1467b1885e495bf6c4cea3831f2ebf1639a7.flac",
+   "audioUI": ""
+  },
+  "_meta": {
+   "title": "加载音频"
+  }
+ },
+ "15": {
+  "class_type": "Load Whisper (mtb)",
+  "inputs": {
+   "download_missing": false,
+   "model_size": "tiny"
+  },
+  "_meta": {
+   "title": "Load Whisper (mtb)"
+  }
+ },
+ "16": {
+  "class_type": "Audio To Text (mtb)",
+  "inputs": {
+   "pipeline": [
+    "15",
+    0
+   ],
+   "language": "auto",
+   "audio": [
+    "33",
+    0
+   ],
+   "return_timestamps": false
+  },
+  "_meta": {
+   "title": "Audio To Text (mtb)"
+  }
+ },
+ "19": {
+  "class_type": "Audio To Text (mtb)",
+  "inputs": {
+   "pipeline": [
+    "15",
+    0
+   ],
+   "language": "auto",
+   "audio": [
+    "34",
+    0
+   ],
+   "return_timestamps": false
+  },
+  "_meta": {
+   "title": "Audio To Text (mtb)"
+  }
+ },
+ "21": {
+  "class_type": "NormalizeAudioLoudness",
+  "inputs": {
+   "lufs": -23,
+   "audio": [
+    "33",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "Normalize Audio Loudness"
+  }
+ },
+ "22": {
+  "class_type": "NormalizeAudioLoudness",
+  "inputs": {
+   "lufs": -23,
+   "audio": [
+    "34",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "Normalize Audio Loudness"
+  }
+ },
+ "33": {
+  "class_type": "TrimAudioDuration",
+  "inputs": {
+   "duration": 8,
+   "start_index": 0,
+   "audio": [
+    "12",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "Trim Audio Duration"
+  }
+ },
+ "34": {
+  "class_type": "TrimAudioDuration",
+  "inputs": {
+   "duration": 8,
+   "start_index": 0,
+   "audio": [
+    "13",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "Trim Audio Duration"
+  }
+ },
+ "35": {
+  "class_type": "SaveAudio",
+  "inputs": {
+   "filename_prefix": "audio/ComfyUI",
+   "audio": [
+    "10",
+    0
+   ],
+   "audioUI": ""
+  },
+  "_meta": {
+   "title": "保存音频"
+  }
+ }
+}

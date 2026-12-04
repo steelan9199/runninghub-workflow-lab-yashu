@@ -1,0 +1,131 @@
+{
+ "1": {
+  "class_type": "LongCatVoiceCloneTTS",
+  "inputs": {
+   "keep_model_loaded": true,
+   "prompt_audio": [
+    "2",
+    0
+   ],
+   "prompt_text": [
+    "3",
+    0
+   ],
+   "seed": 1731607716,
+   "guidance_method": "apg",
+   "dtype": "auto",
+   "attention": "sage_attention",
+   "text": [
+    "5",
+    0
+   ],
+   "guidance_strength": 4,
+   "model_path": "LongCat-AudioDiT-3.5B-bf16",
+   "steps": 50,
+   "device": "auto"
+  },
+  "_meta": {
+   "title": "LongCat AudioDiT Voice Clone TTS"
+  }
+ },
+ "2": {
+  "class_type": "NormalizeAudioLoudness",
+  "inputs": {
+   "lufs": -18,
+   "audio": [
+    "6",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "Normalize Audio Loudness"
+  }
+ },
+ "3": {
+  "class_type": "Qwen3ASRTranscribe",
+  "inputs": {
+   "language": "Auto",
+   "model": [
+    "4",
+    0
+   ],
+   "audio": [
+    "6",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "Qwen3-ASR Transcribe"
+  }
+ },
+ "4": {
+  "class_type": "Qwen3ASRLoader",
+  "inputs": {
+   "model_name": "Qwen3-ASR-1.7B",
+   "unload_after": false
+  },
+  "_meta": {
+   "title": "Qwen3-ASR Loader"
+  }
+ },
+ "5": {
+  "class_type": "CR Prompt Text",
+  "inputs": {
+   "prompt": "火焰山形成原因是早年孙悟空踢下一块火砖，火焰山大火正是悟空出八卦炉后为出一口恶气而放的，到头来却烧伤了自己。"
+  },
+  "_meta": {
+   "title": "提示词文本"
+  }
+ },
+ "6": {
+  "class_type": "AudioCrop",
+  "inputs": {
+   "start_time": "0:00",
+   "end_time": "0:15",
+   "audio": [
+    "8",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "AudioCrop"
+  }
+ },
+ "7": {
+  "class_type": "PreviewAudio",
+  "inputs": {
+   "audio": [
+    "6",
+    0
+   ],
+   "audioUI": ""
+  },
+  "_meta": {
+   "title": "预览音频"
+  }
+ },
+ "8": {
+  "class_type": "LoadAudio",
+  "inputs": {
+   "audio": "a997b119f3224ff5e1e341cc4e82f02f54689768ce30d0f90845b5a445721b1f.WAV",
+   "audioUI": ""
+  },
+  "_meta": {
+   "title": "加载音频"
+  }
+ },
+ "9": {
+  "class_type": "SaveAudio",
+  "inputs": {
+   "filename_prefix": "audio/ComfyUI",
+   "audio": [
+    "1",
+    0
+   ],
+   "audioUI": ""
+  },
+  "_meta": {
+   "title": "保存音频"
+  }
+ }
+}

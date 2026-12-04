@@ -85,6 +85,28 @@ SKILL.md 只留指针，细节全在这里；按 `class_type` 归类，同一节
   - 修法：以平台**重新序列化后**的 UI JSON 为准改顺序；自检方式 = 逐项比对两个文件的 `inputs` 名称顺序与 `widgets_values` 值串。
   - 证据：本地 `pose_extract_skeleton.ui.json`（错序）→ 平台导出 `ForAITesting (2).json`（已跑通 `skeleton_joker02_00001_p81.mp4`，864×736 / 328 帧 / 24fps）→ 按它重建后「顺序一致: True / 值一致: True」。
 
+- **2026-11-20** 从 `verified/` 包派生新图后，**必须先把 `widgets_values` 全部归一化成数组**——旧包写的是裸标量，平台按 `[0]` 取值会静默截断，导入不报错、跑起来才崩。
+  - 症状：导入后节点值悄悄变成垃圾——`VAELoader` 的 `minimax_h3_video_vae_fp16.safetensors` 变 `m`、`PrimitiveStringMultiline` 的整段提示词变 `s`、`KSamplerSelect` 的 `euler` 变 `e`、`PrimitiveFloat` 的 1536/768 变 `0`、`SplitSigmas` 的 999 变 `0`；Ref2VA 的宽高是连进来的，所以画面上表现为「宽高是 0」。**没有任何报错**，只有打开节点才看得见。
+  - 根因：新前端按 `widgets_values[i]` 逐位取值。源包（`ai-drama-swap-course-yashu/assets/p0-delivery/07_S3a_…/02_换人_Ref2VA_20步.ui.json` 等旧模板）把单控件存成裸字符串/裸数字，`values[0]` 对字符串返回首字符、对数字返回 `undefined`→回填默认 0。规则本身在 `SKILL.md` §4.5①，坑在于**你信任的那个「已验证」包本身就是错的**，照抄等价于踩坑。
+  - 修法：派生后先跑归一化，再对照平台回传的 UI json 核一遍。判据：所有非对象型 `widgets_values` 必须是数组，且长度 = 该节点控件数。一行自检：
+    ```bash
+    node -e "const j=require('./x.ui.json');for(const n of j.nodes){const w=n.widgets_values;if(w==null||typeof w==='object'&&!Array.isArray(w))continue;if(!Array.isArray(w))console.log('BAD',n.id,n.type,JSON.stringify(w))}"
+    ```
+    有输出就说明这节点会被截断，全部改成 `["值"]` / `[数字]` / `[布尔]`；`VHS_LoadVideo` / `VHS_VideoCombine` 这类平台自己写成对象的保持对象。改完重新导入，逐个看红块的值对不对。
+  - 证据：本次换台词图（`h3-换台词-双女声/H3_换台词_双女声_Ref2VA_20步.ui.json`）派生自 07_S3a，导入后平台导出的 `空白工作流 (12).json` 里 `#5=["m"]`、`#6=["m"]`、`#7=["s"]`、`#8=[0]`、`#10=[0]`、`#15=[0]`、`#17=["e"]`；按平台那份为底座回填成数组后自检通过（25 节点 / 26 连线）。用户原话：「这是一个非常大的坑」。
+
+- **2026-11-20** 同一批旧模板还带**死链**：`SamplerCustomAdvanced.guider` 与 `VAEDecode.samples` 的 `link` 是 `null`，但上游 `BasicGuider` / 采样器输出的 `links` 也是空数组——两边都不指向对方，图上却看不出来。
+  - 症状：导入后点运行，弹 `Workflow not submitted / The following nodes have errors. Nothing was run or charged` → `Node #20 视频解码 (VAEDecode) is missing a required input: samples`；补完这条会接着报 `guider`。
+  - 根因：旧包是从网页导出后手改的，采样器与解码器之间的两条边在编辑时被删掉没补回，且 `links` 与节点的 `outputs[].links` 双向都空，任何只看单侧的检查都发现不了。
+  - 修法：派生后逐节点核对「必填槽（非 `shape:7` 可选槽、且不是纯控件）」是否都有 link；重点永远是 `SamplerCustomAdvanced`（noise / guider / sampler / sigmas / latent_image 五个全必填）与 `VAEDecode`（samples / vae）。补：`BasicGuider.0 → Sampler.1`、`Sampler.0 → VAEDecode.0`，并同步两端 `links` 数组。
+  - 证据：同一次导入报错 #20 缺 samples；补两条边后自检 `problems=0`。
+
+- **2026-11-20** 宽高不要「PrimitiveFloat → ComfyMathExpression → INT」，直接 `PrimitiveInt` 接 `width` / `height`。
+  - 症状：`出片宽 1344.0` 浮点节点 + `宽 → INT` 表达式节点，两个控件占满一屏；表达式只写 `a`，等于白绕一圈。
+  - 根因：旧模板是从「秒数 → 17k+5 帧」那条数学链复制来的写法，宽高是常数，不需要浮点也不需要用表达式转类型。
+  - 修法：两个 `PrimitiveInt`（`[1344,"fixed"]` / `[768,"fixed"]`）直接接 `MiniMaxH3ReferenceToVideo.width/.height`；这两个节点收进同一个「出片尺寸」组。
+  - 证据：换台词图从 31 节点降到 29 节点，`ComfyMathExpression` 只剩真正要算步数的那一处。
+
 ## 平台接口（非节点类）
 
 - **2026-11-13** 查标题/使用量走站点公开接口，别用 OpenAPI，也别去开浏览器。
@@ -123,7 +145,53 @@ SKILL.md 只留指针，细节全在这里；按 `class_type` 归类，同一节
   - 修法：常数别写死在表达式里 —— 前面挂 `PrimitiveFloat`（值＝目标数）接到 `values.a`，expression 写 `"a"`，取第 2 个输出槽（INT）。`PrimitiveInt` 在本机图里没出现过，别赌它已装。
   - 证据：失败 taskId=2121261448310247425 → 通过 taskId=2121261669257793538。
 
+## MiniMaxH3ReferenceToVideo（音视频联合 latent / 音频解码 / 音色参考）
+
+- **2026-11-20** H3 的 `LATENT` 是**音视频联合**的，但默认工作流不接音频解码，所以看起来"必须传音频"。补 `VAEDecodeAudio` 后可以不传任何音频文件、由模型自己出声。
+  - 症状：想"只给视频 + 文字台词"，删掉 `40 LoadAudio` / `41 AudioDrive` 后成片无声。
+  - 误判：先断言"这个实现不生成音频"——**错**，被用户纠正。`12` 确实不吐 AUDIO，但 `object_info` 里 `VAEDecodeAudio`（required `samples`+`vae`，返回 `AUDIO`）一直存在，只是默认工作流没用。
+  - 根因：默认链路里声音是 `41.original_audio` 把输入音频**原样透传**到 `22.audio`，从不经过模型；`20 VAEDecode` 用视频 VAE 只解画面。
+  - 修法：`12.LATENT → 19.latent_image`；`19.output → 20 VAEDecode`（视频 VAE）与 `60 VAEDecodeAudio`（**音频 VAE**）并行，`60.AUDIO → 22.audio`。槽索引按 `inputs[].name` 现查，别硬编码。
+  - 证据：`h3-video-only` 实测通过，只传一个视频即念出 prompt 里的中文台词，但**音色随机**。
+
+- **2026-11-20** 要沿用原片人物音色，必须 `VHS_LoadVideo.audio → 12.ref_video_audios.ref_video_audio_0`，且 `12.audio_vae` 必须接着。
+  - 官方原话：`audio_vae` — "Audio VAE. **Without it reference audio only conditions the text encoder.**" → 断开 audio_vae，音色参考只剩文本层作用。
+  - `ref_video_audios`（视频自带声）比 `ref_audios`（独立声音样本）更贴"沿用画面里这个人的嗓音"。
+  - 副作用：原片整句台词成为强音频条件，模型可能**复读原台词**。提示词三处写死：`<Audio 1>` 只描述 timbre/pitch/accent 不描述内容；`high_level_description` 明写 "the sentence heard in `<Video 1>` is not repeated"；`overall_soundscape` 结尾 "No other speech is present"。
+  - 证据：`h3-video-only-timbre` 实测通过，用户确认"已经使用了视频中人物的音色"。
+
+- **判据**：台词必须逐字准确 → 只能给音频（TTS）；只要"像在念"且要省素材 → 走音频解码 + `ref_video_audios`。详见 `references/H3-音视频联合latent与音频解码.md`。
+
+- **2026-11-20** `MiniMaxH3ReferenceToVideo` 的**满槽形态是 26 槽**（9 个图片槽），换 7–8 个人时就用这个形态，别按「只有 2–4 张图」的旧认知规划。
+  - 槽位全表（顺序固定，图片槽在最前）：
+    | 槽 | 名称 | 类型 |
+    |---|---|---|
+    | 0–2 | `clip` / `vae` / `audio_vae` | CLIP / VAE / VAE |
+    | 3–11 | `ref_images.ref_image_0` … `ref_image_8` | IMAGE ×9 |
+    | 12–14 | `ref_videos.ref_video_0` … `_2` | IMAGE ×3 |
+    | 15–17 | `ref_video_audios.ref_video_audio_0` … `_2` | AUDIO ×3 |
+    | 18–20 | `ref_audios.ref_audio_0` … `_2` | AUDIO ×3 |
+    | 21–25 | `prompt` / `width` / `height` / `length` / `ref_image_size` | STRING / INT / INT / INT / COMBO |
+  - **槽数不是常量**：可选槽按需展开，同一节点实测三种形态——旧模板 16 槽、平台导入空图后 18 槽、接了 4 张参考图的成品图 26 槽。**判断依据永远是 `nodes[].inputs` 的实际内容，不是记忆里的数字**；连线按 `inputs[].name` 对齐，平台加载时会按名字重映射。
+  - 用法：多角色替换时，`<Picture N>` 编号 = `ref_image_{N-1}` 的顺序，提示词里每个 `<Subject N>` 绑定对应槽，不要靠位置猜。人物超过 9 个才需要拆成多条任务。
+  - 来源：老板提供的参考图工作流 `MiniMax H3 短剧生产工作流：参考图 + 提示词模板，高效落地.json`（本地 `D:\download\chrome\`，UI 格式，顶层 id `5652e48d-70b4-416f-b9da-c01460a60fe6`，29 节点 / 35 连线，该节点是 `#245`，接了 4 张 `LoadImage`）。
+
+## VRGDG_MiniMaxH3AudioDrive
+
+- **2026-11-20** 换台词时，**音频的说话区间必须压在 `ref_video` 自己的说话区间上**，否则台词说完后人物会继续无声张嘴。
+  - 症状：5.17s 单人镜头，新音频 1.21–3.03s 说完、之后全静音；成片 3.0–3.9s 嘴仍在开合（4.1s 才闭上），用户描述为「说完还在动嘴、没有声音」。
+  - 根因：原片人物（骨架）在 2.64–4.15s 一直在说话。AudioDrive 只覆盖到 3.03s，但 `ref_video` 的表演骨架在 3.03–4.15s 仍带说话动作，H3 保留骨架动作 → 无声空说。**不是提示词没写「闭嘴」，是两条时间轴没对齐**；同提示词下「overall body timing stay exactly as they are in <Video 1>」这句还会放大骨架的影响，应删掉。
+  - 修法：① 用 `silencedetect` 分别量原片与新音频的说话区间，把新音频的前导静音平移到与骨架重合（本例 1.20s → 2.42s），台词文本与音色不动；② 收口段按 `references/画外音与闭嘴控制.md` §2.3 写正向「嘴形锁死」描述，`<d>` 的开口/收口时间锚点同步改成新时间。
+  - 取证命令：`ffmpeg -hide_banner -i x.mp4 -af "silencedetect=noise=-40dB:d=0.3" -f null -`；原片可从 `https://www.runninghub.cn/view?filename=openapi%2F<hash>.mp4&type=input` 直接下载。
+  - 证据：失败 taskId=2123474966556135426（1.21–3.03s 音频）→ 通过 taskId=2123480921339551745（2.43–4.25s 音频，4.29s 后嘴唇完全闭合）。
+
 ## 遮罩 / 潜空间（SetLatentNoiseMask · LTXVConcatAVLatent · VAEEncodeAudio）
+
+- **2026-11-20** H3 二采/三采放大时，**必须先用 `LTXVSeparateAVLatent` 把音频潜空间拆出来**，只放大 `video_latent`，再用 `LTXVConcatAVLatent` 原样拼回；直接在采样器与 `VAEDecode` 之间插 `MinimaxH3LatentUpscaler3D` 会把音频一起缩放。
+  - 症状：成片有声但变调 / 变速 / 发闷，像被重采样过。
+  - 正解（实测自 `verified/H3-two-pass-ref2va`、`verified/H3-three-pass-fl2va`）：`SamplerCustomAdvanced.denoised_output → LTXVSeparateAVLatent`；`video_latent → MinimaxH3LatentUpscaler3D`；`audio_latent` **直连** `LTXVConcatAVLatent`；合流后进下一采 `latent_image`。分离取 `denoised_output` 而不是 `output`。
+  - 最后一采不再拆：`VAEDecode`（视频 VAE）与 `VAEDecodeAudio`（音频 VAE）并行吃 `SamplerCustomAdvanced.output`。
+  - 完整结构见 `references/H3-音视频联合latent与音频解码.md` §3.4。
 
 - **2026-11-15** H3 的 `LATENT` 输出是 **AV 合成潜空间**，`SetLatentNoiseMask` 不能直接盖；要自建：`VAEEncode(源片帧)` → `SetLatentNoiseMask` → `LTXVConcatAVLatent(video_latent, audio_latent)` → 采样器 `latent_image`。
   - 症状：把这套当「可选优化」会一直以为 H3 只能吃自己的潜空间；实际 `corpus/wf_2090037412381683713.json` 就是自建 AV 潜空间的写法，H3 节点的潜空间那一槽根本没接。
@@ -138,11 +206,40 @@ SKILL.md 只留指针，细节全在这里；按 `class_type` 归类，同一节
 
 ## 工作流包复用 / 交付自检（check.mjs 是包内私有，不是通用校验器）
 
-- **2026-11-19** 拿 `verified/Qwen2.1-文生图-都市御姐网红-竖屏四张候选` 改三视图时，`check.mjs` 直接报 4 个「提示词缺关键词」+ 画幅偏 9:16 —— 这些判据是**写死在该包里的**，换用途必然误报。
+- **2026-11-19** 拿 `verified/QwenImage2.1-通用文生图-全精度` 改三视图时，`check.mjs` 直接报 4 个「提示词缺关键词」+ 画幅偏 9:16 —— 这些判据是**写死在该包里的**，换用途必然误报。
   - 症状：`[check] 失败：提示词缺关键词「挺立」「罗纹针织」「街角」「霓虹」`；`提醒：画幅比 2.250 偏离 9:16`。图本身结构无误（`build` 已 ok，实测 4 张正常出图）。
   - 根因：包内 `check.mjs` 第 5 节的关键词表与第 8 节的 9:16 目标比例是随包人设/画幅硬编码的。
   - 修法：复用包时把关键词改成新契约词（如 `三格 / 无头人台 / 背面全身 / 纯白背景`）、目标比例改成新画幅比（三栏 3:4 → 2.25），其余结构类判据（连线回指、控件数、红橙块、反广告）原样保留，别另写校验器。
   - 证据：`build` ok（nodes=9 links=8 red=3 orange=1）→ 改 check 后 `[check] ✓ 通过`；实跑 taskId=2123114410976432129 四张全落盘 1728×768。
+
+## H3-Image 三视图 / 多参考图直连（MiniMaxH3ImageConditioning）
+
+- **2026-11-26** 提示词里给中文文案**带上句号，模型会把句号一起画在包装上**。
+  - 症状：左栏要求 `保质期：永久`，成图变成 `保质期：永久。`，多出一个句号。
+  - 根因：条件节点 prompt 是逐字生效的排版文本，标点会被当成要印刷的内容。
+  - 修法：写文案时**不带任何标点**，并在句末补 `with no punctuation after them`；改完同种子复跑即消。
+  - 证据：taskId=2125711260749365249（多了句号）→ 2125711744268718081（干净）。
+
+- **2026-11-26** 单张参考图时，**右栏背面会丢印刷细节**，且模型会把包装画成「纯白盒」。
+  - 症状：只给正视图 + 一句 `white carton with blue band`，出图下半截全白，狗图/蓝腰线/规格行都没有。
+  - 根因：单图参考下模型没有背面与侧面信息，会按「最简包装」补全；文本编码器更吃**逐项列出的印刷清单**，不吃概括词。
+  - 修法：prompt 里逐项写死「白纸身 + 蓝色横带(白字) + 红字小标 + 狗照片 + 第二行蓝字 + 底部宽蓝带(白字) + 侧面营养表」，并显式加 `The carton is NOT blank and NOT plain white`；有干净的三视图/产品渲染图时优先用它当 `image_0`，别用视频截图。
+  - **背面还要单独按「大众包装刻板印象」列清单**：营养表（带表格线）、条形码、二维码块、配料表/厂家地址等密集小字、底部蓝带。只写 `plain back panel` 模型会走「高端简约风」画成纯白；同时在 prompt 里允许 `Dense small packaging print is expected on the back and side panels`，别写 `no extra text`。
+  - 证据：taskId=2125711744268718081（下半截白）→ 2125713387735449601（蓝带/狗图/规格全部回来）→ 2125715312958734337（背面改成密集印刷，双营养表 + 条码 + 红字头）。
+
+- **2026-11-26** 中文标签词会被**近义改写**：`保质期` 被写成 `保质日期`。
+  - 症状：左栏日期行第二行成了 `保质日期：2008.09.16`，数字全对、词错一个字。
+  - 根因：图片模型的字形先验强于逐字复制，短词容易漂。
+  - 修法：出现这类漂移时把词拆开强调（`保 质 期`）或在 prompt 里重复两次；只求「观众看懂梗」时也可接受。
+  - 证据：taskId=2125713814048702466（`保质日期`）；未复跑。
+
+## 音频 TTS / rhx 产物下载（SaveAudio · extOf）
+
+- **2026-12-04** `rhx.mjs run` 拉 `SaveAudio` 产物时，`.flac` / `.mp3` / `.wav` 不在 `extOf()` 白名单里，会被默认存成 `.png`（内容其实是音频）。
+  - 症状：`✓ 1 个产物 → .../tts_test_1.png（193.8 KB）`；文件头 `fLaC`，`ffprobe` 读 `duration=7.253333`。
+  - 根因：`extOf()` 只匹配 `png|jpe?g|webp|mp4|webm|gif|zip`，未命中就回退 `png`；下载本身没问题。
+  - 修法：白名单补 `flac|mp3|wav|m4a|ogg|aac`；已落盘的旧文件按文件头改名即可，不用重跑。
+  - 证据：taskId=2128824136183795714（错存 `.png`）→ 修脚本后 taskId=2128824492842246145（正确 `.flac`，209.1 KB）。
 
 ## 命名对照（遇到新节点先查这里，再决定要不要试）
 
@@ -152,3 +249,5 @@ SKILL.md 只留指针，细节全在这里；按 `class_type` 归类，同一节
 | `ImageScale` | `image` | 单数 |
 | `SaveImage` | `images` | 复数，且是 `[来源节点, 0]` |
 | `LoadImage` | `image` | 只吃 `fileName`（`openapi/xxx.png`），不吃 URL |
+| `LoadAudio` | `audio` | 只吃平台 `fileName`（哈希文件名），不吃 URL |
+| `SaveAudio` | `audio` | 单数；`filename_prefix` 是控件 |

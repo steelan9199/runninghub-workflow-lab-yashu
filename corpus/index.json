@@ -940,6 +940,129 @@
    ],
    "tag": "moss文生图用户版",
    "file": "corpus/wf_2119655744810344450.json"
+  },
+  "2122265417271046146": {
+   "savedAt": "2026-11-19T14:54:45.613Z",
+   "nodes": 57,
+   "classes": {
+    "PrimitiveStringMultiline": 1,
+    "VAELoader": 2,
+    "LoadImage": 2,
+    "MiniMaxH3ReferenceToVideo": 2,
+    "CLIPLoader": 1,
+    "PrimitiveFloat": 1,
+    "ComfyMathExpression": 1,
+    "ResolutionSelector": 1,
+    "UNETLoader": 1,
+    "LoraLoaderModelOnly": 1,
+    "BasicGuider": 2,
+    "KSamplerSelect": 2,
+    "BasicScheduler": 2,
+    "RandomNoise": 2,
+    "VAEDecode": 2,
+    "VAEDecodeAudio": 1,
+    "VHS_VideoCombine": 5,
+    "BlockSparseAttention": 1,
+    "MiniMaxH3MemoryEfficientSageAttentionPatch": 1,
+    "H3FaceTrackCrop": 1,
+    "SamplerCustomAdvanced": 1,
+    "VOSR2Upscale": 1,
+    "VOSR2ModelLoader": 1,
+    "H3FaceStitch": 1,
+    "PreviewAny": 1,
+    "SelfLiftH3Sampler": 1,
+    "ConditioningZeroOut": 1,
+    "CheckpointLoaderSimple": 1,
+    "CLIPTextEncode": 1,
+    "SAM3_VideoTrack": 1,
+    "SAM3_TrackToMask": 1,
+    "SAM3_TrackPreview": 1,
+    "MVEx_MaskCleanup": 1,
+    "MVEx_MaskToLatentSpace": 1,
+    "SetLatentNoiseMask": 2,
+    "VAEEncode": 1,
+    "LTXVConcatAVLatent": 1,
+    "VAEEncodeAudio": 1,
+    "SolidMask": 1,
+    "DifferentialDiffusion": 1,
+    "ResizeImageMaskNode": 4
+   },
+   "outputs": [
+    "135:VHS_VideoCombine",
+    "162:VHS_VideoCombine",
+    "184:VHS_VideoCombine",
+    "190:VHS_VideoCombine",
+    "192:VHS_VideoCombine"
+   ],
+   "tag": "修脸",
+   "file": "corpus/wf_2122265417271046146.json",
+   "uiFile": "corpus/wf_2122265417271046146.ui.json"
+  },
+  "2112555622364438530": {
+   "savedAt": "2026-11-24T15:17:20.534Z",
+   "nodes": 24,
+   "classes": {
+    "UNETLoader": 1,
+    "CLIPLoader": 1,
+    "VAELoader": 1,
+    "VAEDecode": 1,
+    "QwenImage21Cache": 1,
+    "KSampler": 1,
+    "Any Switch (rgthree)": 1,
+    "PathchSageAttentionKJ": 1,
+    "LoadImage": 2,
+    "ShowText|pysssss": 1,
+    "QwenPERewriteT8": 1,
+    "SaveImage": 1,
+    "TextEncodeQwenImage21": 1,
+    "CR Prompt Text": 1,
+    "EmptyLatentImage": 1,
+    "PrimitiveString": 4,
+    "StringToInt": 4
+   },
+   "outputs": [
+    "635:SaveImage"
+   ],
+   "tag": "双图编辑",
+   "file": "corpus/wf_2112555622364438530.json"
+  },
+  "2039341424558219265": {
+   "savedAt": "2026-12-04T11:56:58.143Z",
+   "nodes": 11,
+   "classes": {
+    "LongCatMultiSpeakerTTS": 1,
+    "LoadAudio": 2,
+    "Load Whisper (mtb)": 1,
+    "Audio To Text (mtb)": 2,
+    "NormalizeAudioLoudness": 2,
+    "TrimAudioDuration": 2,
+    "SaveAudio": 1
+   },
+   "outputs": [
+    "35:SaveAudio"
+   ],
+   "tag": "文生语音-参考1",
+   "file": "corpus/wf_2039341424558219265.json"
+  },
+  "2056284486660345857": {
+   "savedAt": "2026-12-04T11:56:58.728Z",
+   "nodes": 9,
+   "classes": {
+    "LongCatVoiceCloneTTS": 1,
+    "NormalizeAudioLoudness": 1,
+    "Qwen3ASRTranscribe": 1,
+    "Qwen3ASRLoader": 1,
+    "CR Prompt Text": 1,
+    "AudioCrop": 1,
+    "PreviewAudio": 1,
+    "LoadAudio": 1,
+    "SaveAudio": 1
+   },
+   "outputs": [
+    "9:SaveAudio"
+   ],
+   "tag": "文生语音-参考2",
+   "file": "corpus/wf_2056284486660345857.json"
   }
  }
 }
