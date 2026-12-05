@@ -6,7 +6,7 @@
  *   node scripts/rhx.mjs learn <workflowId> [--tag 文生图]        # 把站上工作流 dump 进 corpus/
  *   node scripts/rhx.mjs index [--grep SaveImage]                # 看语料库
  *   node scripts/rhx.mjs models --grep lora [--pages 1] [--limit 10]
- *                                                                # 只读查平台模型库：真文件名从详情页取
+ *                                                                # 只读查平台模型库：POST /api/search/model，真文件名取自详情接口
  *   node scripts/rhx.mjs run --workflow my.json --out <dir> \
  *        [--set 6.text="a cat"] [--image 3.image=<本地png>] \
  *        [--shell <workflowId>] [--name out] [--timeout 600] [--dry-run] [--no-download]
@@ -89,24 +89,39 @@ async function upload(file) {
 }
 
 function extractUrls(obj) {
+  const isUrl = (v) => typeof v === 'string' && /^https?:\/\//.test(v);
+  // ① 正式产物：results[] / data.results[] 里每条的 url
+  const results = obj?.results || obj?.data?.results;
+  if (Array.isArray(results)) {
+    const primary = results.map((r) => r?.url || r?.fileUrl).filter(isUrl);
+    if (primary.length) return [...new Set(primary)];
+  }
+  // ② 兜底：全量遍历（不同工作流字段名不一致）。跳过非产物字段，避免把
+  //    clientId / promptTips / failedReason.traceback 里的链接当下下来。
+  const SKIP_KEYS = /^(clientId|promptTips|failedReason|errorMessage|msg|traceback|taskId|parentTaskId)$/i;
   const found = [];
-  const walk = (v) => {
+  const walk = (v, key) => {
     if (!v) return;
-    if (typeof v === 'string') { if (/^https?:\/\//.test(v)) found.push(v); return; }
-    if (Array.isArray(v)) return v.forEach(walk);
+    if (isUrl(v)) { found.push(v); return; }
+    if (Array.isArray(v)) return v.forEach((x) => walk(x, key));
     if (typeof v === 'object') {
-      if (typeof v.url === 'string') found.push(v.url);
-      if (typeof v.fileUrl === 'string') found.push(v.fileUrl);
-      Object.values(v).forEach(walk);
+      for (const [k, val] of Object.entries(v)) {
+        if (SKIP_KEYS.test(k)) continue;
+        walk(val, k);
+      }
     }
   };
-  walk(obj);
+  walk(obj, '');
   return [...new Set(found)];
 }
 
 const extOf = (u) => {
-  const m = u.split('?')[0].match(/\.(png|jpe?g|webp|mp4|webm|gif|zip|flac|mp3|wav|m4a|ogg|aac)$/i);
-  return m ? m[1].toLowerCase().replace('jpeg', 'jpg') : 'png';
+  const m = u.split('?')[0].match(/\.(png|jpe?g|webp|gif|bmp|tiff?|mp4|webm|mov|mkv|avi|flac|mp3|wav|m4a|aac|ogg|opus|zip|json|txt|srt|vtt)$/i);
+  if (m) return m[1].toLowerCase().replace('jpeg', 'jpg').replace('tif', 'tiff');
+  // 兜底：URL 路径最后一段若像 "xxx.abc"，用真实后缀；否则 bin（绝不再默认 png）
+  const tail = u.split('?')[0].split('/').pop() || '';
+  const raw = tail.match(/\.([a-z0-9]{1,8})$/i);
+  return raw ? raw[1].toLowerCase() : 'bin';
 };
 
 async function download(url, file) {
@@ -347,53 +362,31 @@ async function smoke() {
   console.log(`[rhx] ✓ smoke 通过：壳 ID 可用、上传可用、直投可用、产物可下载 → ${f}（${(size / 1024).toFixed(1)} KB）`);
 }
 
-/* ---------- models：只读查平台模型库（纯 HTTP GET，不登录、不耗额度） ----------
- * 搜索页是服务端渲染，列表里有 id / 显示名 / 类型 / 版本；
- * 真实文件名（models/loras/xxx.safetensors）只在详情页 /model/public/<id> 的「文件名称」里。
- * 页面结构一变，解析会得到 0 条 → 直接报错退出，不会静默输出空表。
+/* ---------- models：只读查平台模型库（纯 HTTP，不登录、不耗额度） ----------
+ * 2026-12-06 起搜索页改成 Nuxt SPA，HTML 里只有 __NUXT_DATA__ 空壳（134KB、0 条结果），
+ * 服务端渲染解析全部失效 → 改打 SPA 自己用的两个接口：
+ *   ① POST /api/search/model       {size,current,tags:null,resourceType:"",baseModels:[],search,systemResource:null}
+ *   ② POST /api/portal/model/detail {resourceId}
+ * 真文件名（models/loras/xxx.safetensors）在详情的 data.versions[].resourceStorageName 里。
+ * 关键词必须放在 search 字段；放 keyword 也能返回 200，但**过滤完全失效**（会拿回全站最新 63118 条）。
+ * 接口结构一变，records 不是数组 → 直接报错退出，不会静默给空表。
  */
-const ENT = (s) => String(s)
-  .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-  .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ');
-
-async function getHtml(url, label, tries = 3) {
-  let last;
-  for (let i = 0; i < tries; i++) {
-    if (i) await sleep(3000);                   // 重试也算一次请求，同样隔 3 秒
-    try {
-      const resp = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; rhx-readonly)' } });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      return await resp.text();
-    } catch (e) {
-      last = e;
-      console.warn(`[rhx] ${label} 第 ${i + 1} 次失败：${e.cause?.code || e.message}`);
-    }
-  }
-  throw last;
-}
-
-function parseSearch(html) {
-  const starts = [...html.matchAll(/resource-item-wrap"\s+id="(\d+)"/g)];
-  return starts.map((m, i) => {
-    const seg = html.slice(m.index, i + 1 < starts.length ? starts[i + 1].index : html.length);
-    return {
-      id: m[1],
-      title: ENT(seg.match(/post-item-wrap"\s+title="([^"]*)"/)?.[1] || ''),
-      type: (seg.match(/resource-type"[^>]*>([^<]*)</)?.[1] || '').trim(),
-      version: (seg.match(/resource-version"[^>]*><span[^>]*>([^<]*)</)?.[1] || '').trim(),
-      author: ENT((seg.match(/<div class="name"[^>]*>([^<]*)</)?.[1] || '').trim()),
-      file: '',
-    };
-  });
-}
-
-function parseDetail(html) {
-  const word = html.match(/class="word"\s+title="([^"]+)"/)?.[1];
-  const file = word && /^(models\/|loras?\/)/i.test(word)
-    ? ENT(word)
-    : (html.match(/((?:models|loras?)\/[A-Za-z0-9_./\-]+\.(?:safetensors|ckpt|pt|pth|bin))/i)?.[1] || '');
-  const title = ENT((html.match(/<h1 class="model-title"[^>]*><span[^>]*>([^<]*)</)?.[1] || '').trim());
-  return { file, title };
+async function portal(path, body, label) {
+  return net(async () => {
+    const r = await fetch(`${ROOT}${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (compatible; rhx-readonly)',
+        Origin: ROOT,
+        Referer: `${ROOT}/search`,
+      },
+      body: JSON.stringify(body),
+    });
+    const text = await r.text();
+    let json = null; try { json = JSON.parse(text); } catch { /* 非 json */ }
+    return { ok: r.ok, status: r.status, json, text };
+  }, label || `POST ${path}`);
 }
 
 async function models() {
@@ -402,34 +395,56 @@ async function models() {
   const pages = Math.max(1, Math.min(5, Number(arg('pages', '1')) || 1));
   const detailLimit = flag('no-files') ? 0 : Math.max(0, Number(arg('limit', '10')) || 0);
   const GAP = 3000;                             // 平台限流：任意两次请求之间至少隔 3 秒，避免被封
+  const PAGE_SIZE = 30;
 
   const rows = [];
+  let total = null;
   for (let p = 1; p <= pages; p++) {
     if (p > 1) await sleep(GAP);
-    const url = `${ROOT}/search?q=${encodeURIComponent(q)}&type=model&page=${p}`;
-    const html = await getHtml(url, `搜索第 ${p} 页`);
-    const got = parseSearch(html);
-    if (!got.length) die(4, `第 ${p} 页解析 0 条：页面结构可能已变，人工开 ${url} 核对`);
-    rows.push(...got);
-    if (got.length < 30) break;                 // 不足一页 → 没有下一页
+    const r = await portal('/api/search/model', {
+      size: PAGE_SIZE, current: p, tags: null, resourceType: '', baseModels: [], search: q, systemResource: null,
+    }, `搜索第 ${p} 页`);
+    const d = r.json?.data;
+    if (!r.ok || r.json?.code !== 0 || !d) die(4, `搜索第 ${p} 页失败：HTTP ${r.status} ${(r.json?.msg || r.text).slice(0, 200)}`);
+    if (!Array.isArray(d.records)) die(4, `搜索第 ${p} 页结构不符：响应里没有 data.records 数组（接口可能已变）`);
+    if (total === null) total = Number(d.total ?? 0);
+    if (!d.records.length) break;
+    rows.push(...d.records.map((x) => ({
+      id: String(x.id),
+      title: String(x.resourceName || '').trim(),
+      type: x.resourceType || '',
+      version: x.version || '',
+      author: x.originAuthor || '',
+      file: '',
+      baseModel: '',
+    })));
+    if (d.records.length < PAGE_SIZE) break;    // 不足一页 → 没有下一页
   }
 
   for (let i = 0; i < Math.min(detailLimit, rows.length); i++) {
-    await sleep(GAP);                           // 详情页也按 3 秒间隔，不并发、不抢请求
+    await sleep(GAP);                           // 详情也按 3 秒间隔，不并发、不抢请求
     try {
-      const d = parseDetail(await getHtml(`${ROOT}/model/public/${rows[i].id}`, `详情 ${rows[i].id}`));
-      rows[i].file = d.file;
-      if (!rows[i].title) rows[i].title = d.title;   // 老卡片标题为空时用详情页标题补
+      const r = await portal('/api/portal/model/detail', { resourceId: rows[i].id }, `详情 ${rows[i].id}`);
+      const d = r.json?.data;
+      if (!d) throw new Error(`code=${r.json?.code} ${r.json?.msg || ''}`);
+      const vs = Array.isArray(d.versions) ? d.versions : [];
+      const files = [...new Set(vs.map((v) => v?.resourceStorageName || v?.versionResourceName).filter(Boolean))];
+      rows[i].file = files.join(' , ');
+      rows[i].baseModel = [...new Set(vs.map((v) => v?.baseModel).filter(Boolean))].join(',');
     } catch (e) {
       console.warn(`[rhx] 详情 ${rows[i].id} 拉取失败：${e.cause?.code || e.message}`);
     }
   }
 
-  if (flag('json')) { console.log(JSON.stringify(rows, null, 1)); return; }
-  console.log(`[rhx] 搜索「${q}」→ ${rows.length} 条（type=model，${pages} 页内；详情取前 ${Math.min(detailLimit, rows.length)} 条）\n`);
+  if (flag('json')) { console.log(JSON.stringify({ query: q, total, rows }, null, 1)); return; }
+  if (!rows.length) { console.log(`[rhx] 搜索「${q}」→ 0 条（type=model）`); return; }
+  console.log(`[rhx] 搜索「${q}」→ 共 ${total} 条，取回 ${rows.length} 条（${pages} 页内；详情取前 ${Math.min(detailLimit, rows.length)} 条）\n`);
   rows.forEach((r, i) => {
     console.log(`${r.id}  ${(r.type || '?').padEnd(10)} ${r.title || '(无标题)'}${r.version ? ` (${r.version})` : ''}${r.author ? `  @${r.author}` : ''}`);
-    if (i < detailLimit) console.log(`   文件：${r.file || '（详情页没解析到路径，人工核对）'}`);
+    if (i < detailLimit) {
+      const bm = r.baseModel ? `  [${r.baseModel}]` : '';
+      console.log(`   文件：${r.file || '（详情里没解析到路径，人工核对）'}${bm}`);
+    }
   });
 }
 
@@ -445,7 +460,7 @@ else {
   node scripts/rhx.mjs smoke                                 零成本全链路自检
   node scripts/rhx.mjs learn <workflowId> [--tag 名]          把站上工作流 dump 进 corpus/
   node scripts/rhx.mjs index [--grep 关键字]                  看语料库
-  node scripts/rhx.mjs models --grep <关键词>                 只读查平台模型库（搜索页 + 详情页真文件名）
+  node scripts/rhx.mjs models --grep <关键词>                 只读查平台模型库（POST /api/search/model + 详情接口取真文件名）
         [--pages 1] [--limit 10] [--no-files] [--json]        不登录、不耗额度；请求间隔 3 秒，--limit 0 = --no-files
   node scripts/rhx.mjs run --workflow <json> [--out dir]      本地 JSON 直投测试
         [--set 6.text="a cat"] [--image 3.image=<本地png>]
